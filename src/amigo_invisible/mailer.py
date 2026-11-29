@@ -11,6 +11,7 @@ from pathlib import Path
 from types import TracebackType
 
 from .config import Settings
+from .errors import BadCredentialsError, MailConnectionError
 
 SMTP_TIMEOUT = 30
 ATTACHMENT_NAME = "amigo-invisible.pdf"  # nombre genérico: no delata nada
@@ -93,20 +94,49 @@ class Mailer:
         self._smtp: smtplib.SMTP | None = None
 
     def __enter__(self) -> Mailer:
+        self._smtp = self._connect()
+        return self
+
+    def _connect(self) -> smtplib.SMTP:
         s = self.settings
         context = ssl.create_default_context()
-        if s.smtp_port == 465:
-            smtp: smtplib.SMTP = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, context=context, timeout=SMTP_TIMEOUT)
-        else:
-            smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=SMTP_TIMEOUT)
-            smtp.starttls(context=context)
+        smtp: smtplib.SMTP | None = None
+        try:
+            if s.smtp_port == 465:
+                smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, context=context, timeout=SMTP_TIMEOUT)
+            else:
+                smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=SMTP_TIMEOUT)
+                smtp.starttls(context=context)
+        except (smtplib.SMTPException, OSError) as exc:
+            if smtp is not None:
+                smtp.close()
+            raise MailConnectionError(
+                f"No se pudo conectar con {s.smtp_host}:{s.smtp_port} ({exc}).\n"
+                "Posibles causas:\n"
+                "  - Servidor o puerto incorrectos en .env (Gmail: smtp.gmail.com con 465 o 587).\n"
+                "  - Tu antivirus o firewall bloquea el correo saliente (prueba a desactivar su "
+                "«protección de correo» o «análisis SSL»).\n"
+                "  - Tu red o proveedor bloquea ese puerto: prueba con SMTP_PORT=587 (o 465).\n"
+                "Puedes comprobarlo sin enviar nada con: amigo-invisible check"
+            ) from exc
+
         try:
             smtp.login(s.smtp_user, s.smtp_password)
-        except Exception:
+        except smtplib.SMTPAuthenticationError:
             smtp.close()
-            raise
-        self._smtp = smtp
-        return self
+            raise  # lo gestiona la CLI con un mensaje específico sobre contraseñas
+        except smtplib.SMTPServerDisconnected as exc:
+            # Gmail, tras rechazar la contraseña (535), corta la conexión cuando smtplib prueba
+            # un segundo método de login; por eso el error visible es este y no el 535.
+            smtp.close()
+            raise BadCredentialsError(
+                f"{s.smtp_host} cortó la conexión durante el inicio de sesión ({exc}). "
+                "Casi siempre significa usuario o contraseña incorrectos."
+            ) from exc
+        except (smtplib.SMTPException, OSError) as exc:
+            smtp.close()
+            raise MailConnectionError(f"Fallo durante el inicio de sesión en {s.smtp_host}: {exc}") from exc
+        return smtp
 
     def __exit__(
         self,
@@ -124,4 +154,11 @@ class Mailer:
     def send(self, to_name: str, to_email: str, pdf_path: str | Path) -> None:
         if self._smtp is None:
             raise RuntimeError("Mailer debe usarse dentro de un bloque 'with'.")
-        self._smtp.send_message(build_message(self.settings, to_name, to_email, pdf_path))
+        message = build_message(self.settings, to_name, to_email, pdf_path)
+        try:
+            self._smtp.send_message(message)
+        except smtplib.SMTPServerDisconnected:
+            # El servidor cierra conexiones inactivas: reconectamos y reintentamos una vez.
+            self._smtp.close()
+            self._smtp = self._connect()
+            self._smtp.send_message(message)

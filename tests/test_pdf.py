@@ -1,8 +1,10 @@
+import pytest
 from pypdf import PdfReader
 from reportlab.pdfbase import pdfmetrics
 
 from amigo_invisible.config import Settings
-from amigo_invisible.pdf import SCRIPT, create_assignment_pdf, fit_name, register_fonts
+from amigo_invisible.errors import ConfigError
+from amigo_invisible.pdf import SCRIPT, create_assignment_pdf, fit_name, missing_font_files, register_fonts
 
 
 def test_pdf_contains_accented_names(tmp_path):
@@ -19,6 +21,18 @@ def test_pdf_uses_custom_settings(tmp_path):
     out = create_assignment_pdf("A", "B", tmp_path / "x.pdf", settings)
     text = PdfReader(out).pages[0].extract_text()
     assert "15 €" in text and "Día de Reyes" in text and "2030" in text
+
+
+def test_bundled_fonts_are_all_present(tmp_path):
+    assert missing_font_files() == []
+    assert len(missing_font_files(tmp_path)) == 4  # carpeta vacía: faltan las cuatro
+
+
+def test_missing_fonts_give_a_clear_error(monkeypatch, tmp_path):
+    monkeypatch.setattr("amigo_invisible.pdf.FONTS_DIR", tmp_path)
+    monkeypatch.setattr("amigo_invisible.pdf.missing_font_files", lambda d=tmp_path: ["CrimsonText-Regular.ttf"])
+    with pytest.raises(ConfigError, match="CrimsonText-Regular.ttf"):
+        register_fonts()
 
 
 def test_creates_missing_output_directory(tmp_path):

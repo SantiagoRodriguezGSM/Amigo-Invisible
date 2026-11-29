@@ -1,0 +1,3 @@
+include LICENSE README.md .env.example
+recursive-include src/amigo_invisible/assets *
+recursive-include examples *.json

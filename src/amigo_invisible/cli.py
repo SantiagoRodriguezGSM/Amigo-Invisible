@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__
 from .config import DEFAULT_ENV_FILE, Settings, load_settings
 from .draw import draw_assignments
-from .errors import AmigoInvisibleError
+from .errors import AmigoInvisibleError, BadCredentialsError
 from .mailer import Mailer
 from .participants import Participant, load_participants
 from .pdf import create_assignment_pdf
@@ -138,6 +138,17 @@ def _cmd_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_check(args: argparse.Namespace) -> int:
+    """Comprueba la conexión y las credenciales SMTP sin enviar ningún correo."""
+    settings = load_settings(args.env_file)
+    settings.require_smtp()
+    print(f"Conectando con {settings.smtp_host}:{settings.smtp_port} como {settings.smtp_user}...")
+    with Mailer(settings):
+        pass
+    print("Conexión y credenciales correctas. Ya puedes ejecutar: amigo-invisible send")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="amigo-invisible",
@@ -176,6 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-file", default=DEFAULT_ENV_FILE, help="archivo con la configuración (por defecto: %(default)s)"
     )
     preview.set_defaults(func=_cmd_preview)
+
+    check = sub.add_parser("check", help="comprueba la conexión y las credenciales de correo sin enviar nada")
+    check.add_argument(
+        "--env-file", default=DEFAULT_ENV_FILE, help="archivo con la configuración (por defecto: %(default)s)"
+    )
+    check.set_defaults(func=_cmd_check)
     return parser
 
 
@@ -183,19 +200,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
+    except (smtplib.SMTPAuthenticationError, BadCredentialsError):
+        print(
+            "Error: el servidor rechazó el usuario o la contraseña.\n"
+            "  - SMTP_USER debe ser la dirección completa (p. ej. nombre@gmail.com).\n"
+            "  - Con Gmail no sirve tu contraseña normal: necesitas una «contraseña de aplicación» de 16 "
+            "letras (requiere la verificación en dos pasos): https://myaccount.google.com/apppasswords\n"
+            "  - Escríbela en .env sin comillas. Si cambias la contraseña de tu cuenta, hay que crear otra.\n"
+            "Comprueba el resultado con: amigo-invisible check",
+            file=sys.stderr,
+        )
+        return 2
     except AmigoInvisibleError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("\nInterrumpido.", file=sys.stderr)
         return 130
-    except smtplib.SMTPAuthenticationError:
-        print(
-            "Error: el servidor rechazó el usuario o la contraseña. Con Gmail necesitas una "
-            "«contraseña de aplicación» (consulta el README).",
-            file=sys.stderr,
-        )
-        return 2
     except (smtplib.SMTPException, OSError) as exc:
         print(f"Error de conexión con el servidor de correo: {exc}", file=sys.stderr)
         return 2
