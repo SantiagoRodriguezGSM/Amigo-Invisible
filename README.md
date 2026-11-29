@@ -23,12 +23,14 @@ Python 3.10 o superior.
 ## Instalación
 
 ```bash
-git clone https://github.com/SantiagoRodriguezGSM/Amigo-Invisible.git
+git clone https://github.com/<tu-usuario>/Amigo-Invisible.git
 cd Amigo-Invisible
 python -m venv .venv
 source .venv/bin/activate        # En Windows: .venv\Scripts\activate
-pip install .
+pip install -e .
 ```
+
+> Si ya habías instalado una versión anterior, ejecuta antes `pip uninstall -y amigo-invisible` y borra las carpetas `build/` y `src/*.egg-info` si existen.
 
 ## Configuración
 
@@ -66,10 +68,13 @@ cp examples/participants.example.json participants.json
 # 1. Mira cómo queda el PDF (con nombres ficticios)
 amigo-invisible preview
 
-# 2. Ensayo general: hace el sorteo y genera los PDF, pero no envía nada
+# 2. Comprueba que el correo y la contraseña funcionan (no envía nada)
+amigo-invisible check
+
+# 3. Ensayo general: hace el sorteo y genera los PDF, pero no envía nada
 amigo-invisible send --dry-run
 
-# 3. Sorteo y envío real (pide confirmación antes)
+# 4. Sorteo y envío real (pide confirmación antes)
 amigo-invisible send
 ```
 
@@ -86,6 +91,14 @@ amigo-invisible send
 | `-y`, `--yes` | No pedir confirmación |
 
 También puedes ejecutarlo con `python -m amigo_invisible ...`.
+
+## Solución de problemas
+
+| Mensaje | Causa probable | Qué hacer |
+| --- | --- | --- |
+| `No se pudo conectar con…` | Puerto o servidor incorrectos, o un antivirus/firewall o la red bloquean el correo saliente | Prueba `SMTP_PORT=587` (o `465`) en `.env`; desactiva la «protección de correo» o el «análisis SSL» de tu antivirus; verifica con `amigo-invisible check` |
+| `el servidor rechazó el usuario o la contraseña` | Usuario o contraseña incorrectos (Gmail responde `535 BadCredentials`) | `SMTP_USER` debe ser la dirección completa; en Gmail usa una *contraseña de aplicación* (ver *Configuración*) y créala de nuevo si cambiaste la de tu cuenta |
+| `Faltan archivos de fuente…` | Instalación incompleta | `pip uninstall -y amigo-invisible && pip install -e .` |
 
 ## Personalizar el diseño
 

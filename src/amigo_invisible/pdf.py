@@ -19,6 +19,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from .config import Settings
+from .errors import ConfigError
 
 FONTS_DIR = Path(__file__).parent / "assets" / "fonts"
 
@@ -52,8 +53,21 @@ WHITE = HexColor("#FFFFFF")
 PAGE_W, PAGE_H = A4
 
 
+def missing_font_files(fonts_dir: Path = FONTS_DIR) -> list[str]:
+    """Nombres de las fuentes necesarias que no están en ``fonts_dir``."""
+    return [filename for filename in _FONT_FILES.values() if not (fonts_dir / filename).is_file()]
+
+
 def register_fonts() -> None:
     """Registra las fuentes incluidas en el paquete (idempotente)."""
+    missing = missing_font_files()
+    if missing:
+        raise ConfigError(
+            f"Faltan archivos de fuente en {FONTS_DIR}: {', '.join(missing)}. "
+            "La instalación está incompleta. Desde la carpeta del proyecto ejecuta: "
+            "pip uninstall -y amigo-invisible && pip install -e .  "
+            "(si la carpeta src/amigo_invisible/assets/fonts del proyecto tampoco los tiene, vuelve a copiarlos)."
+        )
     registered = set(pdfmetrics.getRegisteredFontNames())
     for name, filename in _FONT_FILES.items():
         if name not in registered:

@@ -136,3 +136,62 @@ def test_preview(tmp_path):
 def test_slug():
     assert cli._slug("María José Núñez") == "maria_jose_nunez"
     assert cli._slug("???") == "participante"
+
+
+def test_mailer_reconnects_once_if_server_drops_connection(tmp_path, monkeypatch):
+    first, second = MagicMock(), MagicMock()
+    first.send_message.side_effect = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    factory = MagicMock(side_effect=[first, second])
+    monkeypatch.setattr("amigo_invisible.mailer.smtplib.SMTP_SSL", factory)
+    pdf = create_assignment_pdf("A", "B", tmp_path / "x.pdf", SETTINGS)
+    with Mailer(SETTINGS) as mailer:
+        mailer.send("A", "a@example.com", pdf)
+    assert factory.call_count == 2
+    second.send_message.assert_called_once()
+
+
+def test_connection_failure_gives_actionable_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "amigo_invisible.mailer.smtplib.SMTP_SSL",
+        MagicMock(side_effect=smtplib.SMTPServerDisconnected("Connection unexpectedly closed")),
+    )
+    code = cli.main(["check", "--env-file", str(write_env(tmp_path))])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "smtp.gmail.com:465" in err and "SMTP_PORT=587" in err
+
+
+def test_check_success(tmp_path, smtp, capsys):
+    assert cli.main(["check", "--env-file", str(write_env(tmp_path))]) == 0
+    smtp.login.assert_called_once()
+    smtp.send_message.assert_not_called()
+    assert "correctas" in capsys.readouterr().out
+
+
+def test_port_587_uses_starttls(tmp_path, monkeypatch):
+    instance = MagicMock()
+    factory = MagicMock(return_value=instance)
+    monkeypatch.setattr("amigo_invisible.mailer.smtplib.SMTP", factory)
+    with Mailer(Settings(smtp_user="a@b.com", smtp_password="x", smtp_port=587)):
+        pass
+    instance.starttls.assert_called_once()
+
+
+def test_bad_credentials_show_specific_help(tmp_path, monkeypatch, capsys):
+    """Gmail responde 535 y luego corta la conexión al probar un segundo método de login."""
+    instance = MagicMock()
+    instance.login.side_effect = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    monkeypatch.setattr("amigo_invisible.mailer.smtplib.SMTP_SSL", MagicMock(return_value=instance))
+    code = cli.main(["check", "--env-file", str(write_env(tmp_path))])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "contraseña de aplicación" in err and "myaccount.google.com/apppasswords" in err
+    instance.close.assert_called()
+
+
+def test_explicit_535_also_shows_specific_help(tmp_path, monkeypatch, capsys):
+    instance = MagicMock()
+    instance.login.side_effect = smtplib.SMTPAuthenticationError(535, b"BadCredentials")
+    monkeypatch.setattr("amigo_invisible.mailer.smtplib.SMTP_SSL", MagicMock(return_value=instance))
+    assert cli.main(["check", "--env-file", str(write_env(tmp_path))]) == 2
+    assert "contraseña de aplicación" in capsys.readouterr().err
